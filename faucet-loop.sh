@@ -14,6 +14,8 @@
 # Password keystore: env FLOP_PW, atau FLOP_PW_FILE (file berisi password,
 # mis. $HOME/flop-agent/wallet.password — password tidak ditulis di unit systemd).
 #
+# Tampilan: warna + spinner loading (matikan warna dengan NO_COLOR=1).
+#
 # JALANKAN DARI IP PERSONAL bila bisa (laptop + wifi rumah / data HP).
 # IP server/VPS bersama rawan 429 (cooldown 24 jam) / 503 (antrean penuh).
 # Satu loop dalam satu waktu — jangan dobel.
@@ -24,16 +26,36 @@ INTERVAL=${FLOP_RETRY_INTERVAL:-60}
 DAEMON=${FLOP_DAEMON:-0}
 STATE_FILE="${FLOP_STATE_FILE:-$HOME/flop-agent/faucet-state}"
 
+# --- Warna (hormati NO_COLOR) ---
+if [ -n "${NO_COLOR:-}" ]; then
+  C0='' CB='' CC='' CG='' CR='' CY='' CD=''
+else
+  C0=$'\033[0m' CB=$'\033[1m' CC=$'\033[36m' CG=$'\033[32m' CR=$'\033[31m' CY=$'\033[33m' CD=$'\033[2m'
+fi
+FRAMES=('|' '/' '-' '\')
+
+# Spinner + hitung mundur selama menunggu (di jurnal systemd tampil sebagai
+# satu baris per masa tunggu; di terminal tampil animasi langsung).
+countdown() {
+  local secs=$1 label=$2 n=0
+  while [ "$secs" -gt 0 ]; do
+    printf '\r%s %s: %ds ' "${CY}${FRAMES[$((n % 4))]}${C0}" "$label" "$secs"
+    sleep 1
+    secs=$((secs - 1)); n=$((n + 1))
+  done
+  printf '\r%-72s\r' ''
+}
+
 if [ -z "${FLOP_PW:-}" ] && [ -n "${FLOP_PW_FILE:-}" ] && [ -f "$FLOP_PW_FILE" ]; then
   FLOP_PW=$(cat "$FLOP_PW_FILE")
   export FLOP_PW
 fi
 if [ -z "${FLOP_PW:-}" ]; then
-  echo "FLOP_PW belum diset — export dulu, atau set FLOP_PW_FILE."
+  echo "${CR}✗ FLOP_PW belum diset — export dulu, atau set FLOP_PW_FILE.${C0}"
   exit 1
 fi
 if [ ! -f "$KEYSTORE" ]; then
-  echo "Keystore tidak ditemukan: $KEYSTORE (buat dulu dengan import-keystore.mjs)"
+  echo "${CR}✗ Keystore tidak ditemukan: $KEYSTORE (buat dulu dengan import-keystore.mjs)${C0}"
   exit 1
 fi
 
@@ -58,43 +80,65 @@ pick_nonce() {
 }
 pick_nonce
 
+echo "${CB}${CC}▶ Loop klaim faucet FLOP — wallet $ADDR${C0}"
+echo "${CD}  keystore: $KEYSTORE · interval: ${INTERVAL}s · daemon: $DAEMON${C0}"
+
 while true; do
   # Hormati cooldown 24 jam sesudah klaim sukses.
   NOW=$(date +%s)
   if [ "$SUCCESS_UNTIL" -gt "$NOW" ]; then
     if [ "$DAEMON" != "1" ]; then
-      echo "Masih cooldown klaim sampai $(date -d "@$SUCCESS_UNTIL" '+%F %T') — jalankan lagi sesudah itu."
+      echo "${CY}⏳ Masih cooldown klaim sampai $(date -d "@$SUCCESS_UNTIL" '+%F %T') — jalankan lagi sesudah itu.${C0}"
       exit 0
     fi
-    echo "Cooldown klaim: menunggu sampai $(date -d "@$SUCCESS_UNTIL" '+%F %T')..."
-    while [ "$(date +%s)" -lt "$SUCCESS_UNTIL" ]; do sleep 60; done
+    echo "${CC}⏳ Cooldown klaim: menunggu sampai $(date -d "@$SUCCESS_UNTIL" '+%F %T')...${C0}"
+    CHUNK=0
+    while [ "$(date +%s)" -lt "$SUCCESS_UNTIL" ]; do
+      sleep 60
+      CHUNK=$((CHUNK + 1))
+      if [ $((CHUNK % 10)) -eq 0 ]; then
+        REMAIN=$(( (SUCCESS_UNTIL - $(date +%s)) / 60 ))
+        echo "${CD}  …cooldown: sisa ±$REMAIN menit${C0}"
+      fi
+    done
   fi
 
   ROUND_DONE=0
   for i in $(seq 1 $MAX_ATTEMPTS); do
-    echo "=== PERCOBAAN $i/$MAX_ATTEMPTS ($(date '+%H:%M:%S')) nonce=$NONCE ==="
-    OUT=$(flop --network testnet --keystore "$KEYSTORE" --password-env FLOP_PW faucet request "$ADDR" --nonce "$NONCE" --json 2>&1)
-    RC=$?
+    echo "${CB}${CC}=== PERCOBAAN $i/$MAX_ATTEMPTS ($(date '+%H:%M:%S')) nonce=$NONCE ===${C0}"
+    # Panggil CLI di latar belakang + spinner selama menunggu jawaban faucet.
+    TMPOUT=$(mktemp)
+    flop --network testnet --keystore "$KEYSTORE" --password-env FLOP_PW faucet request "$ADDR" --nonce "$NONCE" --json > "$TMPOUT" 2>&1 &
+    PID=$!
+    n=0; ELAPSED=0
+    while kill -0 $PID 2>/dev/null; do
+      printf '\r%s Menghubungi faucet... %ds ' "${CC}${FRAMES[$((n % 4))]}${C0}" "$ELAPSED"
+      sleep 1; n=$((n + 1)); ELAPSED=$((ELAPSED + 1))
+    done
+    wait $PID; RC=$?
+    printf '\r%-72s\r' ''
+    OUT=$(cat "$TMPOUT"); rm -f "$TMPOUT"
     echo "$OUT" | grep -v "RPC-CORE\|subscribeRuntimeVersion\|API/INIT"
     NEXT_NONCE_STATE=$((NONCE + 1))
     save_state
     if echo "$OUT" | grep -qi "agent_spend_missing"; then
-      echo ">>> DITOLAK PERMANEN (agent_spend_missing): refill butuh belanja inference yang settle dulu. Berhenti — retry tidak mengubah jawaban ini."
+      echo "${CB}${CR}✗ DITOLAK PERMANEN (agent_spend_missing): refill butuh belanja inference yang settle dulu. Berhenti — retry tidak mengubah jawaban ini.${C0}"
       exit 42
     fi
     if echo "$OUT" | grep -qi "incorrect password"; then
-      echo ">>> PASSWORD KEYSTORE TIDAK COCOK dengan file $KEYSTORE. Berhenti — periksa pasangan keystore + password."
+      echo "${CB}${CR}✗ PASSWORD KEYSTORE TIDAK COCOK dengan file $KEYSTORE. Berhenti — periksa pasangan keystore + password.${C0}"
       exit 42
     fi
     if [ $RC -eq 0 ]; then
-      echo ">>> BERHASIL — cek saldo:"
+      echo "${CB}${CG}✓ BERHASIL — cek saldo:${C0}"
       flop --network testnet balance "$ADDR" 2>/dev/null | tail -3
       SUCCESS_UNTIL=$(( $(date +%s) + 86400 ))
       save_state
-      echo ">>> Selesai. Klaim berikutnya bisa sesudah $(date -d "@$SUCCESS_UNTIL" '+%F %T') (batas 10 FLOP/24 jam rolling)."
+      echo "${CG}✓ Selesai. Klaim berikutnya bisa sesudah $(date -d "@$SUCCESS_UNTIL" '+%F %T') (batas 10 FLOP/24 jam rolling).${C0}"
       ROUND_DONE=1
       break
     fi
+    echo "${CY}↻ Belum tembus (kode keluar $RC).${C0}"
     NONCE=$((NONCE + 1))
     if [ "$i" -lt "$MAX_ATTEMPTS" ]; then
       # Tidur = yang lebih besar antara interval kita dan retry_after_seconds faucet.
@@ -103,8 +147,7 @@ while true; do
       if [ -n "$RETRY_AFTER" ] && [ "$RETRY_AFTER" -gt "$SLEEP" ]; then
         SLEEP=$RETRY_AFTER
       fi
-      echo "Belum. Tunggu ${SLEEP} detik (nonce berikutnya $NONCE)..."
-      sleep $SLEEP
+      countdown "$SLEEP" "Menunggu percobaan berikutnya (nonce $NONCE)"
     fi
   done
 
@@ -112,8 +155,8 @@ while true; do
     exit 0
   fi
   if [ "$ROUND_DONE" != "1" ]; then
-    echo "Ronde selesai tanpa sukses — istirahat 600 detik, lalu ronde baru."
-    sleep 600
+    echo "${CC}ℹ Ronde selesai tanpa sukses — istirahat dulu.${C0}"
+    countdown 600 "Istirahat antar-ronde"
   fi
   pick_nonce
 done
