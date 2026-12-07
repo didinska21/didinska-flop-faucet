@@ -49,7 +49,14 @@ for i in $(seq 1 $MAX_ATTEMPTS); do
   fi
   NONCE=$((NONCE + 1))
   if [ "$i" -lt "$MAX_ATTEMPTS" ]; then
-    echo "Belum. Tunggu ${INTERVAL} detik (nonce berikutnya $NONCE)..."
-    sleep $INTERVAL
+    # Hormati retry_after_seconds dari faucet: tidur = yang lebih besar
+    # antara interval kita dan yang diminta faucet.
+    RETRY_AFTER=$(echo "$OUT" | grep -oE '"retry_after_seconds":[[:space:]]*[0-9]+' | grep -oE '[0-9]+$')
+    SLEEP=$INTERVAL
+    if [ -n "$RETRY_AFTER" ] && [ "$RETRY_AFTER" -gt "$SLEEP" ]; then
+      SLEEP=$RETRY_AFTER
+    fi
+    echo "Belum. Tunggu ${SLEEP} detik (nonce berikutnya $NONCE)..."
+    sleep $SLEEP
   fi
 done
