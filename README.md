@@ -65,6 +65,28 @@ FLOP_NONCE=$NONCE FLOP_RETRY_INTERVAL=60 FLOP_RETRY_MAX=1000 ./faucet-loop.sh
 Tanda berhasil: output JSON klaim tanpa error + saldo naik ±10 FLOP
 (`flop --network testnet balance 5EZHiwMhEJc976bainudcyx34fRwA9zJHTBmQKpEoCFFrJ38`).
 
+## Jalan sebagai service systemd (VPS, anti-restart)
+
+`flop-faucet.service` menjalankan loop dalam mode daemon (`FLOP_DAEMON=1`):
+jalan terus, sesudah sukses tidur sampai cooldown 24 jam lewat, lalu klaim lagi.
+Nonce + cooldown disimpan di `~/flop-agent/faucet-state`, jadi restart/reboot
+tidak pernah mengulang nonce atau menabrak cooldown. Penolakan permanen
+(`agent_spend_missing` / password salah) keluar dengan kode 42 dan systemd
+**tidak** me-restart-nya (`RestartPreventExitStatus=42`). Password dibaca dari
+`~/flop-agent/wallet.password` lewat `FLOP_PW_FILE` — tidak tertulis di unit.
+
+```bash
+cd ~/didinska-flop-faucet && git pull
+cp flop-faucet.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now flop-faucet
+systemctl status flop-faucet
+journalctl -u flop-faucet -f
+```
+
+> **Penting:** matikan dulu loop yang jalan manual/di screen sebelum service
+> dinyalakan — satu loop dalam satu waktu.
+
 ## Keamanan
 
 - Repo ini **hanya kode** — tidak ada keystore, password, atau mnemonic di dalamnya.

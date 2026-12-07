@@ -1,0 +1,20 @@
+[Unit]
+Description=FLOP Testnet — loop klaim faucet (Didinska)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/didinska-flop-faucet
+Environment=FLOP_DAEMON=1
+Environment=FLOP_PW_FILE=/root/flop-agent/wallet.password
+Environment=FLOP_RETRY_INTERVAL=60
+Environment=PATH=/root/flop-agent/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/root/didinska-flop-faucet/faucet-loop.sh
+Restart=always
+RestartSec=30
+RestartPreventExitStatus=42
+
+[Install]
+WantedBy=multi-user.target
