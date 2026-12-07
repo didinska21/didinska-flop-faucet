@@ -33,17 +33,37 @@ else
   C0=$'\033[0m' CB=$'\033[1m' CC=$'\033[36m' CG=$'\033[32m' CR=$'\033[31m' CY=$'\033[33m' CD=$'\033[2m'
 fi
 FRAMES=('|' '/' '-' '\')
+# Animasi spinner hanya di terminal langsung (TTY). Di jurnal systemd (bukan
+# TTY) animasi \r menumpuk jadi baris raksasa yang jelek — di sana tampil
+# baris bersih satu per kejadian.
+if [ -t 1 ]; then ANIM=1; else ANIM=0; fi
 
-# Spinner + hitung mundur selama menunggu (di jurnal systemd tampil sebagai
-# satu baris per masa tunggu; di terminal tampil animasi langsung).
+# Spinner + hitung mundur selama menunggu. Mode non-TTY: satu baris ringkas.
 countdown() {
   local secs=$1 label=$2 n=0
+  if [ "$ANIM" != "1" ]; then
+    echo "${CY}⏳ $label: tunggu ${secs}s${C0}"
+    sleep "$secs"
+    return
+  fi
   while [ "$secs" -gt 0 ]; do
     printf '\r%s %s: %ds ' "${CY}${FRAMES[$((n % 4))]}${C0}" "$label" "$secs"
     sleep 1
     secs=$((secs - 1)); n=$((n + 1))
   done
   printf '\r%-72s\r' ''
+}
+
+# Tampilkan keluaran CLI ringkas: saring noise RPC, lalu padatkan JSON jadi
+# satu baris bila jq tersedia.
+show_out() {
+  local clean
+  clean=$(printf '%s' "$1" | grep -v "RPC-CORE\|subscribeRuntimeVersion\|API/INIT")
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$clean" | jq -c . 2>/dev/null || printf '%s\n' "$clean"
+  else
+    printf '%s\n' "$clean"
+  fi
 }
 
 if [ -z "${FLOP_PW:-}" ] && [ -n "${FLOP_PW_FILE:-}" ] && [ -f "$FLOP_PW_FILE" ]; then
@@ -106,19 +126,26 @@ while true; do
   ROUND_DONE=0
   for i in $(seq 1 $MAX_ATTEMPTS); do
     echo "${CB}${CC}=== PERCOBAAN $i/$MAX_ATTEMPTS ($(date '+%H:%M:%S')) nonce=$NONCE ===${C0}"
-    # Panggil CLI di latar belakang + spinner selama menunggu jawaban faucet.
-    TMPOUT=$(mktemp)
-    flop --network testnet --keystore "$KEYSTORE" --password-env FLOP_PW faucet request "$ADDR" --nonce "$NONCE" --json > "$TMPOUT" 2>&1 &
-    PID=$!
-    n=0; ELAPSED=0
-    while kill -0 $PID 2>/dev/null; do
-      printf '\r%s Menghubungi faucet... %ds ' "${CC}${FRAMES[$((n % 4))]}${C0}" "$ELAPSED"
-      sleep 1; n=$((n + 1)); ELAPSED=$((ELAPSED + 1))
-    done
-    wait $PID; RC=$?
-    printf '\r%-72s\r' ''
-    OUT=$(cat "$TMPOUT"); rm -f "$TMPOUT"
-    echo "$OUT" | grep -v "RPC-CORE\|subscribeRuntimeVersion\|API/INIT"
+    if [ "$ANIM" = "1" ]; then
+      # Terminal langsung: panggil CLI di latar belakang + spinner.
+      TMPOUT=$(mktemp)
+      flop --network testnet --keystore "$KEYSTORE" --password-env FLOP_PW faucet request "$ADDR" --nonce "$NONCE" --json > "$TMPOUT" 2>&1 &
+      PID=$!
+      n=0; ELAPSED=0
+      while kill -0 $PID 2>/dev/null; do
+        printf '\r%s Menghubungi faucet... %ds ' "${CC}${FRAMES[$((n % 4))]}${C0}" "$ELAPSED"
+        sleep 1; n=$((n + 1)); ELAPSED=$((ELAPSED + 1))
+      done
+      wait $PID; RC=$?
+      printf '\r%-72s\r' ''
+      OUT=$(cat "$TMPOUT"); rm -f "$TMPOUT"
+    else
+      # Jurnal/systemd: baris bersih, tanpa animasi.
+      echo "${CC}… Menghubungi faucet (nonce $NONCE)${C0}"
+      OUT=$(flop --network testnet --keystore "$KEYSTORE" --password-env FLOP_PW faucet request "$ADDR" --nonce "$NONCE" --json 2>&1)
+      RC=$?
+    fi
+    show_out "$OUT"
     NEXT_NONCE_STATE=$((NONCE + 1))
     save_state
     if echo "$OUT" | grep -qi "agent_spend_missing"; then
