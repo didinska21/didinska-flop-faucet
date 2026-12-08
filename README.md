@@ -11,7 +11,7 @@ Diadaptasi dari tutorial komunitas, dengan pengaman tambahan:
 - **Berhenti sendiri** bila password keystore tidak cocok.
 - **Berhenti sendiri** setelah sukses (batas faucet: 10 FLOP per wallet per 24 jam rolling).
 
-## Aturan main faucet (dari help CLI 0.11.0 + limits resmi)
+## Aturan main faucet (dari help CLI 0.11.1 + limits resmi)
 
 - Klaim pertama 1 FLOP; refill 10 FLOP setelah inference berbayar; maks 10 FLOP/24 jam.
 - Klaim dibatasi **per IP**: IP bersama/VPS kena `429` (cooldown 24 jam,
@@ -32,7 +32,7 @@ Diadaptasi dari tutorial komunitas, dengan pengaman tambahan:
 ```bash
 git clone https://github.com/didinska21/didinska-flop-faucet
 cd didinska-flop-faucet
-npm install -g @flop-labs/cli   # bila CLI belum ada; pastikan versi 0.11.0 (flop --version)
+npm install -g @flop-labs/cli   # bila CLI belum ada; pastikan versi 0.11.1 (flop --version)
 chmod +x faucet-loop.sh
 ```
 
